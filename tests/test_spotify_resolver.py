@@ -142,6 +142,99 @@ def test_score_youtube_candidate_no_clipping():
     assert score >= 0
 
 
+def test_score_youtube_candidate_collab_both_artists():
+    """Collab track matches all target artists across title/channel and scores highest."""
+    score = score_youtube_candidate(
+        youtube_title="Future & Young Thug - No Cap",
+        youtube_channel="Future",
+        youtube_duration=185,
+        target_title="No Cap",
+        target_artists=["Young Thug", "Future"],
+        target_duration_ms=185000,
+    )
+    # Title match + full artist match + duration match
+    assert score >= 90
+
+
+def test_score_youtube_candidate_collab_beats_single_artist():
+    """Matching both collab artists beats a single-artist candidate for the same title."""
+    collab_score = score_youtube_candidate(
+        youtube_title="Future & Young Thug - No Cap",
+        youtube_channel="Future",
+        youtube_duration=185,
+        target_title="No Cap",
+        target_artists=["Young Thug", "Future"],
+        target_duration_ms=185000,
+    )
+    single_artist_score = score_youtube_candidate(
+        youtube_title="Future - No Cap",
+        youtube_channel="Future",
+        youtube_duration=185,
+        target_title="No Cap",
+        target_artists=["Young Thug", "Future"],
+        target_duration_ms=185000,
+    )
+    assert collab_score > single_artist_score
+
+
+def test_score_youtube_candidate_empty_channel_no_false_match():
+    """Empty channel ('' is a substring of everything) must not grant false artist matches."""
+    score = score_youtube_candidate(
+        youtube_title="Downfall",
+        youtube_channel="",
+        youtube_duration=180,
+        target_title="Downfall",
+        target_artists=["Summrs"],
+        target_duration_ms=180000,
+    )
+    # Only title similarity + duration; no artist points because channel is empty
+    # and "Summrs" is absent from the title.
+    assert score < 50
+
+
+def test_score_youtube_candidate_empty_channel_beats_title_only():
+    """Empty-channel candidate is penalized but still beats a wrong-artist candidate."""
+    empty_channel_score = score_youtube_candidate(
+        youtube_title="Downfall",
+        youtube_channel="",
+        youtube_duration=180,
+        target_title="Downfall",
+        target_artists=["Summrs"],
+        target_duration_ms=180000,
+    )
+    wrong_artist_score = score_youtube_candidate(
+        youtube_title="TRUSTcompany - Downfall",
+        youtube_channel="TRUSTcompany",
+        youtube_duration=180,
+        target_title="Downfall",
+        target_artists=["Summrs"],
+        target_duration_ms=180000,
+    )
+    # Both get the -50 penalty, but the empty-channel one has a cleaner title
+    assert empty_channel_score >= wrong_artist_score
+
+
+def test_score_youtube_candidate_wrong_artist_loses_to_right_artist():
+    """TRUSTcompany candidate loses to Summrs candidate for target artist Summrs."""
+    right_artist_score = score_youtube_candidate(
+        youtube_title="Summrs - Downfall",
+        youtube_channel="Summrs",
+        youtube_duration=180,
+        target_title="Downfall",
+        target_artists=["Summrs"],
+        target_duration_ms=180000,
+    )
+    wrong_artist_score = score_youtube_candidate(
+        youtube_title="TRUSTcompany - Downfall",
+        youtube_channel="TRUSTcompany",
+        youtube_duration=180,
+        target_title="Downfall",
+        target_artists=["Summrs"],
+        target_duration_ms=180000,
+    )
+    assert right_artist_score > wrong_artist_score
+
+
 def test_extract_track_metadata():
     """Test extracting track metadata from __NEXT_DATA__."""
     next_data = {

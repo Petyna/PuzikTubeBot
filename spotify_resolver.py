@@ -37,7 +37,9 @@ async def fetch_spotify_embed_data(spotify_type: str, spotify_id: str) -> Option
                 html = await response.text()
                 
                 # Extract __NEXT_DATA__ JSON
-                match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html)
+                match = re.search(
+                    r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL
+                )
                 if not match:
                     logger.error("Could not find __NEXT__ in Spotify embed page")
                     return None
@@ -333,23 +335,28 @@ def score_youtube_candidate(
     if target_artists:
         channel_lower = youtube_channel.lower()
         title_lower = youtube_title.lower()
-        artist_found = False
-        
+        haystack = f"{title_lower} {channel_lower}"
+
+        # Count how many target artists appear in the candidate.
+        # Collaboration tracks (e.g. "Young Thug, Future - No Cap") can match
+        # multiple artists across title/channel, so give a bonus for each match.
+        matched_artists = 0
         for artist in target_artists:
             if artist and isinstance(artist, str):
-                artist_lower = artist.lower()
-                if artist_lower in channel_lower or channel_lower in artist_lower:
-                    score += 30
-                    artist_found = True
-                    break
-                if artist_lower in title_lower:
-                    score += 25
-                    artist_found = True
-                    break
-        
-        # HEAVY PENALTY if artist is not found anywhere
-        if not artist_found:
-            score -= 50  # Reject candidates without artist name
+                artist_lower = artist.lower().strip()
+                if artist_lower and artist_lower in haystack:
+                    matched_artists += 1
+
+        if matched_artists > 0:
+            # Base artist match (30 points), plus a small bonus per extra artist
+            # matched so collab matches outrank single-artist matches.
+            score += 30 + min(matched_artists - 1, 3) * 5
+        else:
+            # HEAVY PENALTY if no target artist is found anywhere.
+            # Guards against empty channels (flat_playlist candidates return
+            # channel=""), which previously granted false match points because
+            # "" is a substring of every string.
+            score -= 50
 
     # Duration proximity (30 points max)
     if target_duration_ms and youtube_duration:
@@ -381,16 +388,17 @@ async def find_best_youtube_match(
 ) -> Optional[str]:
     """Search YouTube and return the best matching video URL."""
     if target_artists:
-        query = f"{target_artists[0]} {target_title}"
+        # Use up to 2 artists in the query so collaboration tracks like
+        # "Young Thug, Future - No Cap" surface candidates from either artist.
+        query = f"{' '.join(target_artists[:2])} {target_title}"
     else:
         query = f"{target_title} official audio"
-    
+
     logger.info("Searching YouTube for: %s", query)
 
     opts = build_ytdlp_opts(
         skip_download=True,
         dump_json=True,
-        flat_playlist=True,
     )
 
     # Search YouTube with more results
@@ -409,7 +417,7 @@ async def find_best_youtube_match(
     logger.info("Found %d YouTube results, scoring them", len(entries))
 
     # Score each candidate
-    best_score = 0
+    best_score = -1.0
     best_url = None
 
     for idx, entry in enumerate(entries):

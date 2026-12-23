@@ -210,6 +210,130 @@ async def handle_incoming_url(message: Message, state: FSMContext) -> None:
         )
         return
 
+    # For Spotify, auto-download audio immediately without buttons
+    if service == "spotify":
+        await state.clear()
+
+        owner_id = user_id or message.chat.id
+
+        spotify_type = get_spotify_resource_type(url)
+        collection_types = {"playlist", "album", "artist", "show"}
+        is_collection = bool(spotify_type in collection_types)
+
+        async def process_spotify_track() -> None:
+            stop_typing = asyncio.Event()
+            typing_task = asyncio.create_task(continuous_typing_action(message, stop_typing))
+            try:
+                audio_path = await download_spotify_track(
+                    url,
+                    message,
+                )
+
+                if audio_path and audio_path.exists():
+                    metadata = None
+                    try:
+                        from downloads import extract_audio_metadata
+                        metadata = await extract_audio_metadata(audio_path)
+
+                        thumbnail = None
+                        if metadata.get("thumbnail"):
+                            thumbnail = types.FSInputFile(metadata["thumbnail"], filename="cover.jpg")
+
+                        await message.answer_audio(
+                            audio=types.FSInputFile(audio_path, filename=audio_path.name),
+                            caption=f"🎵 {audio_path.stem}\n@PuzikTubeBot",
+                            title=metadata.get("title"),
+                            performer=metadata.get("performer"),
+                            duration=metadata.get("duration"),
+                            thumbnail=thumbnail,
+                        )
+                    except Exception as exc:
+                        logger.error("Error sending Spotify audio: %s", exc)
+                        await message.answer("❌ Error sending audio. File might be corrupted.")
+                    finally:
+                        # Clean up thumbnail
+                        if metadata and metadata.get("thumbnail"):
+                            Path(metadata["thumbnail"]).unlink(missing_ok=True)
+                        shutil.rmtree(audio_path.parent, ignore_errors=True)
+                # else: download_spotify_track already reported the failure
+            except Exception as exc:
+                logger.error("Spotify auto-download error: %s", exc, exc_info=True)
+                await message.answer("❌ An error occurred while processing the Spotify link.")
+            finally:
+                stop_typing.set()
+                await typing_task
+
+        async def process_spotify_playlist() -> None:
+            stop_typing = asyncio.Event()
+            typing_task = asyncio.create_task(continuous_typing_action(message, stop_typing))
+            try:
+                audio_files = await download_spotify_playlist(
+                    url,
+                    message,
+                )
+
+                if audio_files:
+                    sent_count = 0
+                    failed_count = 0
+
+                    for audio_path in audio_files:
+                        metadata = None
+                        try:
+                            from downloads import extract_audio_metadata
+                            metadata = await extract_audio_metadata(audio_path)
+
+                            thumbnail = None
+                            if metadata.get("thumbnail"):
+                                thumbnail = types.FSInputFile(metadata["thumbnail"], filename="cover.jpg")
+
+                            await message.answer_audio(
+                                audio=types.FSInputFile(audio_path, filename=audio_path.name),
+                                caption=f"🎵 {audio_path.stem}\n@PuzikTubeBot",
+                                title=metadata.get("title"),
+                                performer=metadata.get("performer"),
+                                duration=metadata.get("duration"),
+                                thumbnail=thumbnail,
+                            )
+                            sent_count += 1
+                            await asyncio.sleep(1)
+                        except Exception as exc:
+                            logger.error("Error sending Spotify audio %s: %s", audio_path.name, exc)
+                            failed_count += 1
+                        finally:
+                            if metadata and metadata.get("thumbnail"):
+                                Path(metadata["thumbnail"]).unlink(missing_ok=True)
+
+                    shutil.rmtree(audio_files[0].parent, ignore_errors=True)
+
+                    summary = "✅ Spotify playlist download complete!\n"
+                    summary += f"Sent: {sent_count} tracks"
+                    if failed_count > 0:
+                        summary += f"\nFailed: {failed_count} tracks"
+
+                    await message.answer(f"{summary}\n@PuzikTubeBot")
+            except Exception as exc:
+                logger.error("Spotify auto-download error: %s", exc, exc_info=True)
+                await message.answer("❌ An error occurred while processing the Spotify link.")
+            finally:
+                stop_typing.set()
+                await typing_task
+
+        if is_collection:
+            await task_mgr.create_task(
+                owner_id,
+                message.message_id,
+                url,
+                process_spotify_playlist(),
+            )
+        else:
+            await task_mgr.create_task(
+                owner_id,
+                message.message_id,
+                url,
+                process_spotify_track(),
+            )
+        return
+
     # For YouTube, immediately show options without requiring button click
     if service == "youtube":
         await state.clear()

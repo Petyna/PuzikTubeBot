@@ -698,11 +698,15 @@ async def download_youtube_playlist_videos(
         temp_dir = DOWNLOAD_DIR / f"yt_playlist_{download_id}"
         temp_dir.mkdir(exist_ok=True)
 
-        status_msg = await message.answer("📥 Starting playlist video download...")
+        start_message = "📥 Starting playlist video download..."
+        status_msg = await message.answer(start_message)
+        current_message_text = start_message
 
         output_template = str(temp_dir / "%(playlist_index)03d - %(title)s.%(ext)s")
         max_height = preferred_quality or 1080
         format_selector, fallback_selector = _build_format_selectors(max_height, enforce_avc)
+
+        supported_extensions = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".gif"}
 
         base_command = [
             "yt-dlp",
@@ -1283,41 +1287,6 @@ async def download_spotify_playlist(url: str, message: Message) -> List[Path]:
 
             # Search YouTube for the track with scoring
             youtube_url = await find_best_youtube_match(track_name, artists, duration_ms)
-
-            if not youtube_url:
-                logger.warning("Could not find YouTube match for: %s - %s", artist, track_name)
-                continue
-
-            # Download from YouTube
-            output_template = str(temp_dir / f"{idx+1:03d} - %(title)s.%(ext)s")
-
-            command = [
-                "yt-dlp",
-                "--format", "bestaudio/best",
-                "--extract-audio",
-                "--audio-format", "m4a",
-                "--audio-quality", "0",
-                "--embed-thumbnail",
-                "--add-metadata",
-                "--output", output_template,
-                "--no-warnings",
-                youtube_url,
-            ]
-
-            cmd_url, cmd_opts = _command_to_opts(command, youtube_url)
-            success, error, _ = await run_ytdlp_in_process(cmd_url, cmd_opts)
-
-            if not success:
-                logger.warning("Failed to download from YouTube: %s", error)
-                continue
-
-            # Collect downloaded files
-            downloaded_files = list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.webm"))
-            if downloaded_files:
-                latest_file = max(downloaded_files, key=lambda p: p.stat().st_mtime)
-                file_size = get_file_size(latest_file)
-                if file_size <= MAX_FILE_SIZE:
-                    valid_files.append(latest_file)
 
             if not youtube_url:
                 logger.warning("Could not find YouTube match for: %s - %s", artist, track_name)
