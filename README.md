@@ -1,3 +1,5 @@
+<img width="640" height="640" alt="puziktubebot" src="https://github.com/user-attachments/assets/e191487e-1134-4d96-90f3-0ac564dd3e23" />
+
 PuzikTubeBot
 
 @PuzikTubeBot — Telegram bot that downloads media from YouTube, SoundCloud, Spotify, TikTok, Twitter/X, and Instagram. Drop a link — get the file.
