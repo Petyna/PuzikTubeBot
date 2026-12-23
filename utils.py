@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import sys
@@ -8,6 +9,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse, urlunparse
 
 from config import COOKIE_FILE
+
+logger = logging.getLogger(__name__)
 
 
 URL_REGEX = re.compile(r"(https?://[^\s]+)", re.IGNORECASE)
@@ -187,17 +190,17 @@ async def get_available_video_qualities(url: str) -> List[int]:
                 return heights
     
     # Try with cookies first, then without
-    opts = _build_ytdlp_opts(
+    opts = build_ytdlp_opts(
         skip_download=True,
         dump_json=True,
         cookies_file=str(COOKIE_FILE) if COOKIE_FILE.exists() else None,
         use_cookies=True,
     )
-    
+
     success, error, info_dict = await run_ytdlp_in_process(url, opts)
     if not success or not info_dict:
         # Retry without cookies
-        opts_no_cookies = _build_ytdlp_opts(
+        opts_no_cookies = build_ytdlp_opts(
             skip_download=True,
             dump_json=True,
             use_cookies=False,
@@ -256,17 +259,17 @@ async def get_youtube_resource_info(url: str) -> Dict[str, Any] | None:
             }
     
     # Try with cookies first, then without
-    opts = _build_ytdlp_opts(
+    opts = build_ytdlp_opts(
         skip_download=True,
         dump_json=True,
         flat_playlist=True,
         cookies_file=str(COOKIE_FILE) if COOKIE_FILE.exists() else None,
         use_cookies=True,
     )
-    
+
     success, error, info = await run_ytdlp_in_process(url, opts)
     if not success or not info:
-        opts_no_cookies = _build_ytdlp_opts(
+        opts_no_cookies = build_ytdlp_opts(
             skip_download=True,
             dump_json=True,
             flat_playlist=True,
@@ -297,7 +300,7 @@ async def get_soundcloud_resource_info(url: str) -> Dict[str, Any] | None:
     """Return metadata describing whether SoundCloud URL is track or playlist."""
     from ytdlp_helper import build_ytdlp_opts, run_ytdlp_in_process
     
-    opts = _build_ytdlp_opts(
+    opts = build_ytdlp_opts(
         skip_download=True,
         dump_json=True,
     )

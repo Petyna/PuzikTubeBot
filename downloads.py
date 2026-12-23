@@ -4,13 +4,148 @@ import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from aiogram.types import Message
 
 from config import COOKIE_FILE, DOWNLOAD_DIR, MAX_FILE_SIZE, MAX_PLAYLIST_ITEMS, MAX_VIDEO_SIZE, logger
 from utils import get_file_size
 from ytdlp_helper import run_ytdlp_in_process, build_ytdlp_opts
+from spotify_resolver import resolve_spotify_track
+
+
+async def extract_audio_metadata(file_path: Path) -> dict:
+    """Extract metadata from audio file using ffprobe."""
+    try:
+        # Get duration
+        cmd = [
+            "ffprobe",
+            "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "json",
+            str(file_path)
+        ]
+        process = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+        stdout, _ = await process.communicate()
+
+        metadata = {}
+        if process.returncode == 0:
+            info = json.loads(stdout.decode())
+            duration = info.get("format", {}).get("duration")
+            if duration:
+                metadata["duration"] = int(float(duration))
+
+        # Get title and artist from tags
+        cmd_tags = [
+            "ffprobe",
+            "-v", "error",
+            "-show_entries", "format_tags",
+            "-of", "json",
+            str(file_path)
+        ]
+        process_tags = await asyncio.create_subprocess_exec(
+            *cmd_tags,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+        stdout_tags, _ = await process_tags.communicate()
+
+        if process_tags.returncode == 0:
+            info_tags = json.loads(stdout_tags.decode())
+            tags = info_tags.get("format", {}).get("tags", {})
+            metadata["title"] = tags.get("title") or tags.get("TITLE") or file_path.stem
+            metadata["performer"] = tags.get("artist") or tags.get("ARTIST") or tags.get("artist_name") or None
+
+        # If no metadata found, use filename
+        if not metadata.get("title"):
+            metadata["title"] = file_path.stem
+
+        # Handle both artist string and artists list
+        performer = metadata.get("performer")
+        if isinstance(performer, list):
+            performer = performer[0] if performer else None
+        metadata["performer"] = performer
+
+        # Look for separate thumbnail file downloaded by yt-dlp
+        # yt-dlp downloads thumbnails with various extensions
+        thumb_extensions = [".jpg", ".jpeg", ".png", ".webp"]
+        thumb_file = None
+
+        for ext in thumb_extensions:
+            potential_thumb = file_path.parent / f"{file_path.stem}{ext}"
+            if potential_thumb.exists():
+                thumb_file = potential_thumb
+                break
+
+        # Also check for yt-dlp's default thumbnail naming
+        if not thumb_file:
+            for ext in thumb_extensions:
+                potential_thumb = file_path.parent / f"{file_path.stem}.jpg"
+                if potential_thumb.exists():
+                    thumb_file = potential_thumb
+                    break
+
+        if thumb_file:
+            try:
+                # Resize thumbnail to Telegram specs (max 320x320, JPEG, under 200KB)
+                resized_thumb = file_path.parent / f"{file_path.stem}_thumb_resized.jpg"
+                cmd_resize = [
+                    "ffmpeg",
+                    "-i",
+                    str(thumb_file),
+                    "-vf",
+                    "scale='min(320,iw)':'min(320,ih)':force_original_aspect_ratio=decrease",
+                    "-q:v",
+                    "5",  # Quality for JPEG
+                    str(resized_thumb),
+                    "-y"
+                ]
+                process_resize = await asyncio.create_subprocess_exec(
+                    *cmd_resize,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE
+                )
+                await process_resize.communicate()
+
+                # Check size and compress further if needed
+                if resized_thumb.exists():
+                    file_size = resized_thumb.stat().st_size
+                    if file_size > 200 * 1024:  # 200KB
+                        # Compress more
+                        cmd_compress = [
+                            "ffmpeg",
+                            "-i",
+                            str(resized_thumb),
+                            "-vf",
+                            "scale='min(300,iw)':'min(300,ih)':force_original_aspect_ratio=decrease",
+                            "-q:v",
+                            "8",
+                            str(resized_thumb),
+                            "-y"
+                        ]
+                        process_compress = await asyncio.create_subprocess_exec(
+                            *cmd_compress,
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE
+                        )
+                        await process_compress.communicate()
+
+                    if resized_thumb.exists() and resized_thumb.stat().st_size <= 200 * 1024:
+                        metadata["thumbnail"] = resized_thumb
+
+                # Clean up original thumbnail
+                thumb_file.unlink(missing_ok=True)
+            except Exception as exc:
+                logger.debug("Error processing thumbnail: %s", exc)
+
+        return metadata
+    except Exception as exc:
+        logger.error("Error extracting audio metadata: %s", exc)
+        return {"title": file_path.stem, "duration": None, "performer": None, "thumbnail": None}
 
 
 def _command_to_opts(command: list[str], url: str) -> tuple[str, dict]:
@@ -26,76 +161,90 @@ def _command_to_opts(command: list[str], url: str) -> tuple[str, dict]:
     """
     from config import YTDLP_CONCURRENT_FRAGMENTS
     
-    opts = _build_ytdlp_opts()
+    # Track parameters for build_ytdlp_opts
+    extract_audio = False
+    audio_format = "m4a"
+    audio_quality = "0"
+    embed_thumbnail = False
+    add_metadata = False
+    cookies_file = None
+    use_cookies = True
+    
+    # Other valid opts parameters
+    format_selector = None
+    output_template = None
+    no_playlist = True
+    max_playlist_items = None
+    max_filesize = None
+    merge_output_format = None
+    sleep_interval = None
+    overwrites = None
     
     i = 1  # Skip "yt-dlp"
     while i < len(command):
         arg = command[i]
         
         if arg == "--format" or arg == "-f":
-            opts["format"] = command[i + 1]
+            format_selector = command[i + 1]
             i += 2
         elif arg == "--output" or arg == "-o":
-            opts["outtmpl"] = command[i + 1]
+            output_template = command[i + 1]
             i += 2
         elif arg == "--merge-output-format":
-            opts["merge_output_format"] = command[i + 1]
+            merge_output_format = command[i + 1]
             i += 2
         elif arg == "--extract-audio":
-            opts["extract_audio"] = True
+            extract_audio = True
             i += 1
-        elif arg == "--audio-format":
-            opts["audio_format"] = command[i + 1]
-            i += 2
-        elif arg == "--audio-quality":
-            opts["audio_quality"] = command[i + 1]
-            i += 2
         elif arg == "--embed-thumbnail":
-            opts["embed_thumbnail"] = True
+            embed_thumbnail = True
             i += 1
         elif arg == "--add-metadata":
-            opts["add_metadata"] = True
+            add_metadata = True
             i += 1
+        elif arg == "--audio-format":
+            audio_format = command[i + 1]
+            i += 2
+        elif arg == "--audio-quality":
+            audio_quality = command[i + 1]
+            i += 2
         elif arg == "--writethumbnail":
-            opts["writethumbnail"] = True
+            # This is handled by embed_thumbnail
             i += 1
         elif arg == "--cookies":
             cookie_path = Path(command[i + 1])
             if cookie_path.exists():
-                opts["cookies_file"] = str(cookie_path)
-                opts["use_cookies"] = True
+                cookies_file = str(cookie_path)
+                use_cookies = True
             else:
-                opts["use_cookies"] = False
+                use_cookies = False
             i += 2
         elif arg == "--no-playlist":
-            opts["no_playlist"] = True
+            no_playlist = True
             i += 1
         elif arg == "--yes-playlist":
-            opts["no_playlist"] = False
+            no_playlist = False
             i += 1
         elif arg == "--playlist-end":
-            opts["max_playlist_items"] = int(command[i + 1])
-            i += 2
-        elif arg == "--merge-output-format":
-            opts["merge_output_format"] = command[i + 1]
+            max_playlist_items = int(command[i + 1])
             i += 2
         elif arg == "--sleep-interval":
-            opts["sleep_interval"] = int(command[i + 1])
+            sleep_interval = int(command[i + 1])
             i += 2
         elif arg == "--no-overwrites":
-            opts["overwrites"] = False
+            overwrites = False
             i += 2
         elif arg == "--max-filesize":
-            opts["max_filesize"] = int(command[i + 1])
+            max_filesize = int(command[i + 1])
             i += 2
         elif arg == "--extractor-retries":
-            opts["extractor_retries"] = int(command[i + 1])
+            # Handled by build_ytdlp_opts default
             i += 2
         elif arg == "--fragment-retries":
-            opts["fragment_retries"] = int(command[i + 1])
+            # Handled by build_ytdlp_opts default
             i += 2
         elif arg == "--retry-sleep":
-            opts["retry_sleep"] = int(command[i + 1])
+            # Handled by build_ytdlp_opts default
             i += 2
         elif arg == "--no-check-certificates":
             # Skip - we want proper TLS verification
@@ -104,38 +253,39 @@ def _command_to_opts(command: list[str], url: str) -> tuple[str, dict]:
             # Skip - we want real errors
             i += 1
         elif arg == "--no-warnings":
+            # Handled by build_ytdlp_opts default
             i += 1
         elif arg == "--force-ipv4":
+            # Handled by build_ytdlp_opts default
             i += 1
         elif arg == "--geo-bypass":
-            i += 1
-        elif arg == "--no-overwrites":
-            opts["overwrites"] = False
-            i += 1
-        elif arg == "--update":
-            # Skip - handled at startup
-            i += 1
-        elif arg == "--user-agent":
-            opts["user_agent"] = command[i + 1]
-            i += 2
-        elif arg == "--add-header":
-            header = command[i + 1]
-            if ":" in header:
-                key, value = header.split(":", 1)
-                if "http_headers" not in opts:
-                    opts["http_headers"] = {}
-                opts["http_headers"][key] = value
-            i += 2
-        elif arg.startswith("--"):
-            # Skip unknown flags
+            # Handled by build_ytdlp_opts default
             i += 1
         else:
-            # Assume this is the URL
+            # Skip unknown args
             i += 1
     
-    # Set concurrent fragments from config
-    opts["concurrent_fragments"] = YTDLP_CONCURRENT_FRAGMENTS
-    
+    # Build opts using build_ytdlp_opts with all parameters
+    opts = build_ytdlp_opts(
+        format_selector=format_selector,
+        output_template=output_template,
+        no_playlist=no_playlist,
+        max_filesize=max_filesize,
+        max_playlist_items=max_playlist_items,
+        extract_audio=extract_audio,
+        audio_format=audio_format,
+        audio_quality=audio_quality,
+        embed_thumbnail=embed_thumbnail,
+        add_metadata=add_metadata,
+        cookies_file=cookies_file,
+        use_cookies=use_cookies,
+        merge_output_format=merge_output_format,
+        sleep_interval=sleep_interval,
+        overwrites=overwrites,
+    )
+
+    logger.info("Final opts for yt-dlp: %s", opts)
+
     return url, opts
 
 
@@ -855,10 +1005,11 @@ async def download_audio(url: str, message: Message) -> Optional[Path]:
         output_template = str(temp_dir / "%(title)s.%(ext)s")
         command = [
             "yt-dlp",
-            "--update",
+            "--format",
+            "bestaudio/best",
             "--extract-audio",
             "--audio-format",
-            "mp3",
+            "m4a",
             "--audio-quality",
             "0",
             "--embed-thumbnail",
@@ -888,22 +1039,25 @@ async def download_audio(url: str, message: Message) -> Optional[Path]:
 
         cmd_url, cmd_opts = _command_to_opts(command, url)
         success, error, _ = await run_ytdlp_in_process(cmd_url, cmd_opts)
+        logger.info("Audio download success=%s, error=%s", success, error)
 
         if not success:
-            await status_msg.edit_text("🔄 Trying simplified download...")
+            await status_msg.edit_text("🔄 Trying without cookies...")
             command_fallback = [
                 "yt-dlp",
+                "--format",
+                "bestaudio/best",
                 "--extract-audio",
                 "--audio-format",
-                "mp3",
+                "m4a",
                 "--audio-quality",
-                "5",
+                "0",
+                "--embed-thumbnail",
+                "--add-metadata",
                 "--output",
                 output_template,
                 "--no-playlist",
                 "--no-check-certificates",
-                "--cookies",
-                "cookies.txt",
                 "--extractor-retries",
                 "5",
                 "--ignore-errors",
@@ -920,7 +1074,9 @@ async def download_audio(url: str, message: Message) -> Optional[Path]:
                 shutil.rmtree(temp_dir, ignore_errors=True)
                 return None
 
-        files = list(temp_dir.glob("*.mp3"))
+        all_files = list(temp_dir.glob("*"))
+        logger.info("All files in temp dir after download: %s", all_files)
+        files = list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm"))
         if not files:
             await status_msg.edit_text("❌ No audio file was downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -944,8 +1100,8 @@ async def download_audio(url: str, message: Message) -> Optional[Path]:
 
 
 def _collect_spotify_audio_files(temp_dir: Path) -> list[Path]:
-    """Return flattened list of Spotify mp3 files inside temp_dir."""
-    audio_files = sorted(temp_dir.rglob("*.mp3"))
+    """Return flattened list of Spotify audio files inside temp_dir."""
+    audio_files = sorted(temp_dir.rglob("*.mp3")) + sorted(temp_dir.rglob("*.m4a")) + sorted(temp_dir.rglob("*.webm"))
     normalized: list[Path] = []
 
     for audio_path in audio_files:
@@ -964,7 +1120,7 @@ def _collect_spotify_audio_files(temp_dir: Path) -> list[Path]:
 
 
 async def download_spotify_track(url: str, message: Message) -> Optional[Path]:
-    """Download a single Spotify resource (track/episode) as MP3 via yt-dlp."""
+    """Download a single Spotify resource (track/episode) by searching YouTube."""
     temp_dir: Path | None = None
     status_msg: Message | None = None
 
@@ -976,32 +1132,88 @@ async def download_spotify_track(url: str, message: Message) -> Optional[Path]:
 
         status_msg = await message.answer("🎧 Starting Spotify download...")
 
+        # Resolve Spotify track to YouTube using __NEXT_DATA__
+        resolved = await resolve_spotify_track(url)
+
+        if not resolved:
+            if status_msg:
+                await status_msg.edit_text("❌ Could not resolve Spotify track")
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            return None
+
+        youtube_url = resolved.get("youtube_url")
+        track_name = resolved.get("title")
+        artists = resolved.get("artists", [])
+        artist = artists[0] if artists else None
+
+        if status_msg:
+            if artist:
+                await status_msg.edit_text(f"📥 Downloading: {artist} - {track_name}")
+            else:
+                await status_msg.edit_text(f"📥 Downloading: {track_name}")
+
+        logger.info("Resolved to YouTube: %s", youtube_url)
+
+        if not youtube_url:
+            if status_msg:
+                await status_msg.edit_text(f"❌ Could not find matching track on YouTube")
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            return None
+
+        if status_msg:
+            await status_msg.edit_text(f"📥 Downloading from YouTube...")
+
+        # Download from YouTube
         output_template = str(temp_dir / "%(title)s.%(ext)s")
-        
+
         command = [
             "yt-dlp",
             "--format", "bestaudio/best",
             "--extract-audio",
-            "--audio-format", "mp3",
-            "--audio-quality", "320K",
+            "--audio-format", "m4a",
+            "--audio-quality", "0",
+            "--embed-thumbnail",
+            "--add-metadata",
             "--output", output_template,
             "--no-warnings",
-            url,
+            "--cookies",
+            "cookies.txt",
+            youtube_url,
         ]
 
-        cmd_url, cmd_opts = _command_to_opts(command, url)
+        cmd_url, cmd_opts = _command_to_opts(command, youtube_url)
         success, error, _ = await run_ytdlp_in_process(cmd_url, cmd_opts)
 
         if not success:
+            # Try without cookies
             if status_msg:
-                await status_msg.edit_text(f"❌ Spotify download failed: {error[:500]}")
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            return None
+                await status_msg.edit_text("🔄 Retrying without cookies...")
+            command_fallback = [
+                "yt-dlp",
+                "--format", "bestaudio/best",
+                "--extract-audio",
+                "--audio-format", "m4a",
+                "--audio-quality", "0",
+                "--embed-thumbnail",
+                "--add-metadata",
+                "--output", output_template,
+                "--no-warnings",
+                "--no-check-certificates",
+                youtube_url,
+            ]
+            cmd_url_fallback, opts_fallback = _command_to_opts(command_fallback, youtube_url)
+            success, error, _ = await run_ytdlp_in_process(cmd_url_fallback, opts_fallback)
+
+            if not success:
+                if status_msg:
+                    await status_msg.edit_text(f"❌ Download failed: {error[:500]}")
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                return None
 
         files = _collect_spotify_audio_files(temp_dir)
         if not files:
             if status_msg:
-                await status_msg.edit_text("❌ No Spotify audio file was downloaded")
+                await status_msg.edit_text("❌ No audio file was downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
             return None
 
@@ -1016,7 +1228,7 @@ async def download_spotify_track(url: str, message: Message) -> Optional[Path]:
             return None
 
         if status_msg:
-            await status_msg.edit_text("✅ Spotify audio downloaded! Sending...")
+            await status_msg.edit_text("✅ Audio downloaded! Sending...")
         return track_path
 
     except Exception as exc:  # noqa: BLE001
@@ -1027,7 +1239,9 @@ async def download_spotify_track(url: str, message: Message) -> Optional[Path]:
 
 
 async def download_spotify_playlist(url: str, message: Message) -> List[Path]:
-    """Download Spotify playlist/album/artist/show via yt-dlp."""
+    """Download Spotify playlist/album using __NEXT_DATA__ (no API key required)."""
+    from spotify_resolver import resolve_spotify_track, find_best_youtube_match
+
     temp_dir: Path | None = None
     status_msg: Message | None = None
 
@@ -1038,53 +1252,117 @@ async def download_spotify_playlist(url: str, message: Message) -> List[Path]:
 
         status_msg = await message.answer("📝 Starting Spotify collection download...")
 
-        output_template = str(temp_dir / "%(playlist_index)03d - %(title)s.%(ext)s")
-        
-        command = [
-            "yt-dlp",
-            "--format", "bestaudio/best",
-            "--extract-audio",
-            "--audio-format", "mp3",
-            "--audio-quality", "320K",
-            "--output", output_template,
-            "--yes-playlist",
-            "--playlist-end",
-            str(MAX_PLAYLIST_ITEMS),
-            "--no-warnings",
-            url,
-        ]
+        # Resolve Spotify playlist using __NEXT_DATA__
+        resolved = await resolve_spotify_track(url)
 
-        cmd_url, cmd_opts = _command_to_opts(command, url)
-        success, error, _ = await run_ytdlp_in_process(cmd_url, cmd_opts)
-
-        if not success:
+        if not resolved or not resolved.get("tracks"):
             if status_msg:
-                await status_msg.edit_text(f"❌ Spotify download failed: {error[:500]}")
+                await status_msg.edit_text("❌ Could not get Spotify playlist info")
             shutil.rmtree(temp_dir, ignore_errors=True)
             return []
 
-        files = _collect_spotify_audio_files(temp_dir)
-        if not files:
-            if status_msg:
-                await status_msg.edit_text("❌ No Spotify audio files were downloaded")
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            return []
+        tracks = resolved.get("tracks", [])
+        # Limit to MAX_PLAYLIST_ITEMS
+        tracks = tracks[:MAX_PLAYLIST_ITEMS]
 
         valid_files = []
-        for audio_path in files:
-            file_size = get_file_size(audio_path)
-            if file_size <= MAX_FILE_SIZE:
-                valid_files.append(audio_path)
+        for idx, track in enumerate(tracks):
+            track_name = track.get("title")
+            artists = track.get("artists", [])
+            artist = artists[0] if artists else None
+            duration_ms = track.get("duration_ms")
+
+            if not track_name:
+                continue
+
+            if status_msg:
+                if artist:
+                    await status_msg.edit_text(f"🔍 [{idx+1}/{len(tracks)}] Searching: {artist} - {track_name}")
+                else:
+                    await status_msg.edit_text(f"🔍 [{idx+1}/{len(tracks)}] Searching: {track_name}")
+
+            # Search YouTube for the track with scoring
+            youtube_url = await find_best_youtube_match(track_name, artists, duration_ms)
+
+            if not youtube_url:
+                logger.warning("Could not find YouTube match for: %s - %s", artist, track_name)
+                continue
+
+            # Download from YouTube
+            output_template = str(temp_dir / f"{idx+1:03d} - %(title)s.%(ext)s")
+
+            command = [
+                "yt-dlp",
+                "--format", "bestaudio/best",
+                "--extract-audio",
+                "--audio-format", "m4a",
+                "--audio-quality", "0",
+                "--embed-thumbnail",
+                "--add-metadata",
+                "--output", output_template,
+                "--no-warnings",
+                youtube_url,
+            ]
+
+            cmd_url, cmd_opts = _command_to_opts(command, youtube_url)
+            success, error, _ = await run_ytdlp_in_process(cmd_url, cmd_opts)
+
+            if not success:
+                logger.warning("Failed to download from YouTube: %s", error)
+                continue
+
+            # Collect downloaded files
+            downloaded_files = list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.webm"))
+            if downloaded_files:
+                latest_file = max(downloaded_files, key=lambda p: p.stat().st_mtime)
+                file_size = get_file_size(latest_file)
+                if file_size <= MAX_FILE_SIZE:
+                    valid_files.append(latest_file)
+
+            if not youtube_url:
+                logger.warning("Could not find YouTube match for: %s - %s", artist, track_name)
+                continue
+
+            # Download from YouTube
+            output_template = str(temp_dir / f"{idx+1:03d} - %(title)s.%(ext)s")
+
+            command = [
+                "yt-dlp",
+                "--format", "bestaudio/best",
+                "--extract-audio",
+                "--audio-format", "m4a",
+                "--audio-quality", "0",
+                "--embed-thumbnail",
+                "--add-metadata",
+                "--output", output_template,
+                "--no-warnings",
+                youtube_url,
+            ]
+
+            cmd_url, cmd_opts = _command_to_opts(command, youtube_url)
+            success, error, _ = await run_ytdlp_in_process(cmd_url, cmd_opts)
+
+            if not success:
+                logger.warning("Failed to download from YouTube: %s", error)
+                continue
+
+            # Collect downloaded files
+            downloaded_files = list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.webm"))
+            if downloaded_files:
+                latest_file = max(downloaded_files, key=lambda p: p.stat().st_mtime)
+                file_size = get_file_size(latest_file)
+                if file_size <= MAX_FILE_SIZE:
+                    valid_files.append(latest_file)
 
         if not valid_files:
             if status_msg:
-                await status_msg.edit_text("❌ All Spotify tracks are too large to send")
+                await status_msg.edit_text("❌ No tracks could be downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
             return []
 
         if status_msg:
             await status_msg.edit_text(
-                f"✅ Downloaded {len(valid_files)} Spotify track(s)! Sending..."
+                f"✅ Downloaded {len(valid_files)} track(s)! Sending..."
             )
         return valid_files
 
@@ -1107,12 +1385,14 @@ async def download_playlist_audio(url: str, message: Message) -> List[Path]:
         output_template = str(temp_dir / "%(playlist_index)s - %(title)s.%(ext)s")
         base_command = [
             "yt-dlp",
+            "--format",
+            "bestaudio/best",
             "--ignore-errors",
             "--extract-audio",
             "--audio-format",
-            "mp3",
+            "m4a",
             "--audio-quality",
-            "5",
+            "0",
             "--embed-thumbnail",
             "--add-metadata",
             "--output",
@@ -1175,7 +1455,7 @@ async def download_playlist_audio(url: str, message: Message) -> List[Path]:
                 shutil.rmtree(temp_dir, ignore_errors=True)
                 return []
 
-        files = list(temp_dir.glob("*.mp3"))
+        files = list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm"))
         if not files:
             await status_msg.edit_text("❌ No audio files were downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1219,9 +1499,11 @@ async def download_soundcloud_track(
         output_template = str(temp_dir / "%(title)s.%(ext)s")
         command = [
             "yt-dlp",
+            "--format",
+            "bestaudio/best",
             "--extract-audio",
             "--audio-format",
-            "mp3",
+            "m4a",
             "--audio-quality",
             "0",
             "--embed-thumbnail",
@@ -1241,14 +1523,19 @@ async def download_soundcloud_track(
 
         cmd_url, cmd_opts = _command_to_opts(command, url)
         success, error, _ = await run_ytdlp_in_process(cmd_url, cmd_opts)
+        logger.info("SoundCloud download success=%s, error=%s", success, error)
         if not success:
             if status_msg:
                 await status_msg.edit_text(f"❌ Download failed: {error[:500]}")
             shutil.rmtree(temp_dir, ignore_errors=True)
             return None
 
-        files = list(temp_dir.glob("*.mp3"))
+        files = list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm"))
+        logger.info("SoundCloud downloaded files in %s: %s", temp_dir, files)
         if not files:
+            # Also check for any files to see if yt-dlp downloaded something else
+            all_files = list(temp_dir.glob("*"))
+            logger.info("All files in temp dir: %s", all_files)
             if status_msg:
                 await status_msg.edit_text("❌ No audio file was downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1289,9 +1576,11 @@ async def download_soundcloud_playlist(
         output_template = str(temp_dir / "%(playlist_index)s - %(title)s.%(ext)s")
         command = [
             "yt-dlp",
+            "--format",
+            "bestaudio/best",
             "--extract-audio",
             "--audio-format",
-            "mp3",
+            "m4a",
             "--audio-quality",
             "0",
             "--embed-thumbnail",
@@ -1319,7 +1608,7 @@ async def download_soundcloud_playlist(
             shutil.rmtree(temp_dir, ignore_errors=True)
             return []
 
-        files = list(temp_dir.glob("*.mp3"))
+        files = list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm"))
         if not files:
             if status_msg:
                 await status_msg.edit_text("❌ No audio files were downloaded")
@@ -1355,13 +1644,15 @@ async def download_tiktok_audio(url: str, message: Message) -> Optional[Path]:
         status_msg = await message.answer("🎵 Starting TikTok audio download...")
 
         output_template = str(temp_dir / "%(title)s.%(ext)s")
-        
+
         # Try with best audio extraction first
         command = [
             "yt-dlp",
+            "--format",
+            "bestaudio/best",
             "--extract-audio",
             "--audio-format",
-            "mp3",
+            "m4a",
             "--audio-quality",
             "0",
             "--embed-thumbnail",
@@ -1389,11 +1680,13 @@ async def download_tiktok_audio(url: str, message: Message) -> Optional[Path]:
             await status_msg.edit_text("🔄 Trying alternative audio extraction...")
             command_fallback = [
                 "yt-dlp",
+                "--format",
+                "bestaudio/best",
                 "--extract-audio",
                 "--audio-format",
-                "mp3",
+                "m4a",
                 "--audio-quality",
-                "5",
+                "0",
                 "--output",
                 output_template,
                 "--no-playlist",
@@ -1411,7 +1704,7 @@ async def download_tiktok_audio(url: str, message: Message) -> Optional[Path]:
                 shutil.rmtree(temp_dir, ignore_errors=True)
                 return None
 
-        files = list(temp_dir.glob("*.mp3"))
+        files = list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm"))
         if not files:
             await status_msg.edit_text("❌ No audio file was downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1444,13 +1737,15 @@ async def download_twitter_audio(url: str, message: Message) -> Optional[Path]:
         status_msg = await message.answer("🎵 Starting Twitter audio download...")
 
         output_template = str(temp_dir / "%(title)s.%(ext)s")
-        
+
         # Try with best audio extraction first
         command = [
             "yt-dlp",
+            "--format",
+            "bestaudio/best",
             "--extract-audio",
             "--audio-format",
-            "mp3",
+            "m4a",
             "--audio-quality",
             "0",
             "--embed-thumbnail",
@@ -1478,11 +1773,13 @@ async def download_twitter_audio(url: str, message: Message) -> Optional[Path]:
             await status_msg.edit_text("🔄 Trying alternative audio extraction...")
             command_fallback = [
                 "yt-dlp",
+                "--format",
+                "bestaudio/best",
                 "--extract-audio",
                 "--audio-format",
-                "mp3",
+                "m4a",
                 "--audio-quality",
-                "5",
+                "0",
                 "--output",
                 output_template,
                 "--no-playlist",
@@ -1500,7 +1797,7 @@ async def download_twitter_audio(url: str, message: Message) -> Optional[Path]:
                 shutil.rmtree(temp_dir, ignore_errors=True)
                 return None
 
-        files = list(temp_dir.glob("*.mp3"))
+        files = list(temp_dir.glob("*.mp3")) + list(temp_dir.glob("*.m4a")) + list(temp_dir.glob("*.webm"))
         if not files:
             await status_msg.edit_text("❌ No audio file was downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)

@@ -118,15 +118,30 @@ async def handle_incoming_url(message: Message, state: FSMContext) -> None:
 
                         for audio_path in audio_files:
                             try:
+                                from downloads import extract_audio_metadata
+                                metadata = await extract_audio_metadata(audio_path)
+
+                                thumbnail = None
+                                if metadata.get("thumbnail"):
+                                    thumbnail = types.FSInputFile(metadata["thumbnail"], filename="cover.jpg")
+
                                 await message.answer_audio(
                                     audio=types.FSInputFile(audio_path, filename=audio_path.name),
                                     caption=f"🎵 {audio_path.stem}\n@PuzikTubeBot",
+                                    title=metadata.get("title"),
+                                    performer=metadata.get("performer"),
+                                    duration=metadata.get("duration"),
+                                    thumbnail=thumbnail,
                                 )
                                 sent_count += 1
                                 await asyncio.sleep(1)
                             except Exception as exc:
                                 logger.error("Error sending SoundCloud audio %s: %s", audio_path.name, exc)
                                 failed_count += 1
+                            finally:
+                                # Clean up thumbnail
+                                if metadata and metadata.get("thumbnail"):
+                                    Path(metadata["thumbnail"]).unlink(missing_ok=True)
 
                         if audio_files:
                             shutil.rmtree(audio_files[0].parent, ignore_errors=True)
@@ -150,9 +165,20 @@ async def handle_incoming_url(message: Message, state: FSMContext) -> None:
                     if audio_path and audio_path.exists():
                         await progress_msg.edit_text("📤 Sending…")
                         try:
+                            from downloads import extract_audio_metadata
+                            metadata = await extract_audio_metadata(audio_path)
+
+                            thumbnail = None
+                            if metadata.get("thumbnail"):
+                                thumbnail = types.FSInputFile(metadata["thumbnail"], filename="cover.jpg")
+
                             await message.answer_audio(
                                 audio=types.FSInputFile(audio_path, filename=audio_path.name),
                                 caption=f"🎵 {audio_path.stem}\n@PuzikTubeBot",
+                                title=metadata.get("title"),
+                                performer=metadata.get("performer"),
+                                duration=metadata.get("duration"),
+                                thumbnail=thumbnail,
                             )
                             await progress_msg.edit_text("✅ Completed!")
                         except Exception as exc:
@@ -160,6 +186,9 @@ async def handle_incoming_url(message: Message, state: FSMContext) -> None:
                             await message.answer("❌ Error sending audio. File might be corrupted.")
                             await progress_msg.edit_text("❌ Failed to send audio.")
                         finally:
+                            # Clean up thumbnail if it exists
+                            if metadata and metadata.get("thumbnail"):
+                                Path(metadata["thumbnail"]).unlink(missing_ok=True)
                             shutil.rmtree(audio_path.parent, ignore_errors=True)
                     else:
                         await progress_msg.edit_text("❌ Failed to download SoundCloud audio.")
@@ -181,7 +210,45 @@ async def handle_incoming_url(message: Message, state: FSMContext) -> None:
         )
         return
 
-    # Save link without running yt-dlp
+    # For YouTube, immediately show options without requiring button click
+    if service == "youtube":
+        await state.clear()
+
+        # Detect playlist from URL pattern (faster than yt-dlp)
+        youtube_playlist = "list=" in url or "/playlist" in url
+        youtube_playlist_count = None
+
+        # Use standard quality options instead of detecting them (much faster)
+        qualities = [1080, 720, 480, 360]
+
+        # Save to state
+        await state.update_data(
+            pending_url=url,
+            service=service,
+            metadata_cache={
+                "is_playlist": youtube_playlist,
+                "entry_count": youtube_playlist_count,
+                "qualities": qualities
+            },
+            qualities=qualities,
+            is_youtube_playlist=youtube_playlist,
+            youtube_playlist_count=youtube_playlist_count,
+        )
+        await state.set_state(DownloadStates.waiting_for_choice)
+
+        # Show keyboard
+        if youtube_playlist:
+            keyboard = create_main_keyboard(service="youtube", include_playlist=True)
+        else:
+            keyboard = create_main_keyboard(service="youtube", qualities=qualities, include_playlist=False)
+
+        await message.reply(
+            "📥 Choose what you want to download:",
+            reply_markup=keyboard
+        )
+        return
+
+    # For other services, save link and show button
     await state.update_data(
         pending_url=url,
         service=service,
@@ -546,9 +613,20 @@ async def download_audio_handler(callback: CallbackQuery, state: FSMContext) -> 
 
                     for audio_path in audio_files:
                         try:
+                            from downloads import extract_audio_metadata
+                            metadata = await extract_audio_metadata(audio_path)
+
+                            thumbnail = None
+                            if metadata.get("thumbnail"):
+                                thumbnail = types.FSInputFile(metadata["thumbnail"], filename="cover.jpg")
+
                             await message.answer_audio(
                                 audio=types.FSInputFile(audio_path, filename=audio_path.name),
                                 caption=f"🎵 {audio_path.stem}\n@PuzikTubeBot",
+                                title=metadata.get("title"),
+                                performer=metadata.get("performer"),
+                                duration=metadata.get("duration"),
+                                thumbnail=thumbnail,
                             )
                             sent_count += 1
                             await asyncio.sleep(1)
@@ -582,6 +660,10 @@ async def download_audio_handler(callback: CallbackQuery, state: FSMContext) -> 
                 await state.clear()
                 return
             audio_path = await download_spotify_track(url, message)
+            # Spotify handles its own error messages, so if it returns None, don't show generic error
+            if not audio_path:
+                await state.clear()
+                return
         else:
             await message.edit_text(
                 "❌ Audio download is not available for this platform.",
@@ -593,9 +675,25 @@ async def download_audio_handler(callback: CallbackQuery, state: FSMContext) -> 
         if audio_path:
             await message.edit_text("📤 Sending audio...")
             try:
+                from downloads import extract_audio_metadata
+                metadata = await extract_audio_metadata(audio_path)
+
+                thumbnail = None
+                if metadata.get("thumbnail"):
+                    thumbnail = types.FSInputFile(metadata["thumbnail"], filename="cover.jpg")
+
+                # Handle performer as list or string
+                performer = metadata.get("performer")
+                if isinstance(performer, list):
+                    performer = performer[0] if performer else None
+
                 await message.answer_audio(
                     audio=types.FSInputFile(audio_path, filename=audio_path.name),
                     caption=f"🎵 {audio_path.stem}\n@PuzikTubeBot",
+                    title=metadata.get("title"),
+                    performer=performer,
+                    duration=metadata.get("duration"),
+                    thumbnail=thumbnail,
                 )
 
                 shutil.rmtree(audio_path.parent, ignore_errors=True)
@@ -606,6 +704,8 @@ async def download_audio_handler(callback: CallbackQuery, state: FSMContext) -> 
                 await message.answer(
                     "❌ Error sending audio. File might be corrupted.",
                 )
+                if metadata and metadata.get("thumbnail"):
+                    Path(metadata["thumbnail"]).unlink(missing_ok=True)
                 shutil.rmtree(audio_path.parent, ignore_errors=True)
                 await state.clear()
         else:
@@ -644,15 +744,33 @@ async def _handle_audio_download(callback: CallbackQuery, state: FSMContext, dow
         if audio_path and audio_path.exists():
             await message.edit_text("📤 Sending audio...")
             try:
+                from downloads import extract_audio_metadata
+                metadata = await extract_audio_metadata(audio_path)
+
+                thumbnail = None
+                if metadata.get("thumbnail"):
+                    thumbnail = types.FSInputFile(metadata["thumbnail"], filename="cover.jpg")
+
+                # Handle performer as list or string
+                performer = metadata.get("performer")
+                if isinstance(performer, list):
+                    performer = performer[0] if performer else None
+
                 await message.answer_audio(
                     audio=types.FSInputFile(audio_path, filename=audio_path.name),
                     caption=f"🎵 {audio_path.stem}\n@PuzikTubeBot",
+                    title=metadata.get("title"),
+                    performer=performer,
+                    duration=metadata.get("duration"),
+                    thumbnail=thumbnail,
                 )
                 shutil.rmtree(audio_path.parent, ignore_errors=True)
                 await state.clear()
             except Exception as exc:
                 logger.error("Error sending audio: %s", exc)
                 await message.answer("❌ Error sending audio. The file might be too large or corrupted.")
+                if metadata and metadata.get("thumbnail"):
+                    Path(metadata["thumbnail"]).unlink(missing_ok=True)
                 shutil.rmtree(audio_path.parent, ignore_errors=True)
                 await state.clear()
         else:
@@ -719,15 +837,29 @@ async def download_playlist_handler(callback: CallbackQuery, state: FSMContext) 
 
             for audio_path in audio_files:
                 try:
+                    from downloads import extract_audio_metadata
+                    metadata = await extract_audio_metadata(audio_path)
+
+                    thumbnail = None
+                    if metadata.get("thumbnail"):
+                        thumbnail = types.FSInputFile(metadata["thumbnail"], filename="cover.jpg")
+
                     await message.answer_audio(
                         audio=types.FSInputFile(audio_path, filename=audio_path.name),
                         caption=f"🎵 {audio_path.stem}\n@PuzikTubeBot",
+                        title=metadata.get("title"),
+                        performer=metadata.get("performer"),
+                        duration=metadata.get("duration"),
+                        thumbnail=thumbnail,
                     )
                     sent_count += 1
                     await asyncio.sleep(1)
                 except Exception as exc:
                     logger.error("Error sending audio %s: %s", audio_path.name, exc)
                     failed_count += 1
+                finally:
+                    if metadata and metadata.get("thumbnail"):
+                        Path(metadata["thumbnail"]).unlink(missing_ok=True)
 
             if audio_files:
                 shutil.rmtree(audio_files[0].parent, ignore_errors=True)

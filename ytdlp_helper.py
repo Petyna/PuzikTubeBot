@@ -33,7 +33,7 @@ def build_ytdlp_opts(
     max_filesize: Optional[int] = None,
     max_playlist_items: Optional[int] = None,
     extract_audio: bool = False,
-    audio_format: str = "mp3",
+    audio_format: str = "m4a",
     audio_quality: str = "0",
     embed_thumbnail: bool = False,
     add_metadata: bool = False,
@@ -53,7 +53,6 @@ def build_ytdlp_opts(
     This function is used by downloads.py's _command_to_opts helper to convert
     CLI argument lists into yt-dlp option dictionaries for in-process execution.
     """
-    """Build yt-dlp options dictionary."""
     opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -78,16 +77,12 @@ def build_ytdlp_opts(
     if concurrent_fragments > 0:
         opts["concurrent_fragment_downloads"] = concurrent_fragments
 
-    # YouTube client fallbacks for better reliability without cookies
-    opts["extractor_args"] = {
-        "youtube": {
-            "player_client": ["android", "ios", "web"],
-        }
-    }
-
-    # Format selector
+    # Format selector (prefer native M4A)
     if format_selector:
         opts["format"] = format_selector
+    elif extract_audio:
+        # Prefer native M4A to avoid re-encoding
+        opts["format"] = "bestaudio[ext=m4a]/bestaudio/best"
 
     # Output template
     if output_template:
@@ -118,17 +113,27 @@ def build_ytdlp_opts(
     if max_filesize:
         opts["max_filesize"] = max_filesize
 
-    # Audio extraction
+    # Audio extraction with postprocessors
     if extract_audio:
         opts["postprocessors"] = []
+        # Extract audio to specified format
         opts["postprocessors"].append({
             "key": "FFmpegExtractAudio",
             "preferredcodec": audio_format,
             "preferredquality": audio_quality,
         })
+        logger.info("Audio postprocessor configured: codec=%s, quality=%s", audio_format, audio_quality)
+        
         if embed_thumbnail:
             opts["writethumbnail"] = True
-            opts["postprocessors"].append({"key": "FFmpegEmbedThumbnail"})
+            # Convert thumbnail to JPG
+            opts["postprocessors"].append({
+                "key": "FFmpegThumbnailsConvertor",
+                "format": "jpg",
+            })
+            # Note: FFmpegEmbedThumbnail is causing errors, so we skip it
+            # The thumbnail will be handled separately for Telegram
+        
         if add_metadata:
             opts["postprocessors"].append({"key": "FFmpegMetadata"})
     elif embed_thumbnail:
@@ -145,7 +150,7 @@ def build_ytdlp_opts(
         if flat_playlist:
             opts["flat_playlist"] = True
 
-    # Cookies
+    # Cookies (use cookiefile key, not cookies_file)
     if use_cookies and cookies_file:
         opts["cookiefile"] = str(cookies_file)
 
