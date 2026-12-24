@@ -372,6 +372,52 @@ async def handle_incoming_url(message: Message, state: FSMContext) -> None:
         )
         return
 
+    # For TikTok and Twitter, download video immediately without options
+    if service in {"tiktok", "twitter"}:
+        await state.clear()
+        owner_id = user_id or message.chat.id
+
+        async def process_social_video() -> None:
+            stop_typing = asyncio.Event()
+            typing_task = asyncio.create_task(continuous_typing_action(message, stop_typing))
+            try:
+                status_msg = await message.answer("⏳ Preparing download...")
+                await asyncio.sleep(0.5)
+                await status_msg.edit_text("📥 Downloading video...")
+
+                if service == "tiktok":
+                    video_paths = await download_tiktok_video(url, status_msg)
+                else:  # twitter
+                    video_paths = await download_twitter_video(url, status_msg)
+
+                if video_paths:
+                    await status_msg.edit_text("📤 Sending...")
+                    for video_path in video_paths:
+                        caption = f"✅ {video_path.stem}\n@PuzikTubeBot"
+                        await message.answer_video(
+                            video=types.FSInputFile(video_path, filename=video_path.name),
+                            caption=caption,
+                        )
+                    await status_msg.edit_text("✅ Video sent!")
+                    if video_paths:
+                        shutil.rmtree(video_paths[0].parent, ignore_errors=True)
+                else:
+                    await status_msg.edit_text("❌ Failed to download video.")
+            except Exception as exc:
+                logger.error("Social media download error: %s", exc)
+                await message.answer("❌ An error occurred while downloading the video.")
+            finally:
+                stop_typing.set()
+                await typing_task
+
+        await task_mgr.create_task(
+            owner_id,
+            message.message_id,
+            url,
+            process_social_video(),
+        )
+        return
+
     # For other services, save link and show button
     await state.update_data(
         pending_url=url,
@@ -478,9 +524,6 @@ async def show_options_handler(callback: CallbackQuery, state: FSMContext) -> No
             include_playlist=is_collection or not is_track,
             spotify_type=spotify_type,
         )
-
-    elif service in {"tiktok", "twitter"}:
-        keyboard = create_main_keyboard(service=service)
     else:
         await callback.message.edit_text("❌ Unsupported service.")
         await state.clear()

@@ -229,7 +229,7 @@ def _command_to_opts(command: list[str], url: str) -> tuple[str, dict]:
             max_playlist_items = int(command[i + 1])
             i += 2
         elif arg == "--sleep-interval":
-            sleep_interval = int(command[i + 1])
+            sleep_interval = float(command[i + 1])
             i += 2
         elif arg == "--no-overwrites":
             overwrites = False

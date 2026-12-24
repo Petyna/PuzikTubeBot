@@ -64,34 +64,8 @@ def create_main_keyboard(
                 ]
             )
     elif service in {"tiktok", "twitter"}:
-        labels = {
-            "tiktok": "🎬 Download TikTok Video",
-            "twitter": "🐦 Download Twitter Video",
-        }
-        audio_callbacks = {
-            "tiktok": "download_tiktok_audio",
-            "twitter": "download_twitter_audio"
-        }
-        
-        keyboard.append(
-            [
-                InlineKeyboardButton(
-                    text=labels[service],
-                    callback_data=f"download_video:{service}",
-                )
-            ]
-        )
-        
-        # Add audio download button for TikTok and Twitter
-        if service in audio_callbacks:
-            keyboard.append(
-                [
-                    InlineKeyboardButton(
-                        text="🎵 Download Audio (MP3)",
-                        callback_data=audio_callbacks[service]
-                    )
-                ]
-            )
+        # TikTok and Twitter downloads are now immediate, no keyboard needed
+        pass
     else:
         video_label_prefix = "📹 Video"
         playlist_label_prefix = "📝 Playlist"
