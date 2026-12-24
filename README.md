@@ -1,138 +1,165 @@
-<img width="640" height="640" alt="puziktubebot" src="https://github.com/user-attachments/assets/e191487e-1134-4d96-90f3-0ac564dd3e23" />
+<div align="center">
+  <img width="200" height="200" alt="PuzikTubeBot Logo" src="https://github.com/user-attachments/assets/c47b75ec-b23d-401d-bbda-71d98a3213d7" />
 
-PuzikTubeBot
+  # PuzikTubeBot
 
-@PuzikTubeBot — Telegram bot that downloads media from YouTube, SoundCloud, Spotify, TikTok, Twitter/X, and Instagram. Drop a link — get the file.
-English • Українська
+  **Drop a link — get the file.**  
+  A Telegram bot (`@PuzikTubeBot`) for downloading media from YouTube, SoundCloud, Spotify, TikTok, Twitter/X, and Instagram.
 
-English
+  <p>
+    <a href="#english">English</a> •
+    <a href="#українська">Українська</a>
+  </p>
 
+  <p>
+    <img src="https://img.shields.io/badge/Python-3.11+-blue?logo=python&logoColor=white" alt="Python 3.11+">
+    <img src="https://img.shields.io/badge/FFmpeg-Required-green?logo=ffmpeg&logoColor=white" alt="FFmpeg">
+    <img src="https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white" alt="Telegram Bot">
+  </p>
+</div>
 
-Features
+---
 
-• YouTube: Video and audio with quality selection, playlist support
-• SoundCloud: Tracks and playlists
-• Spotify: Tracks, albums, playlists, and artists (via yt-dlp / SpotDL)
-• TikTok & Twitter/X: Video and audio downloads
-• Instagram: Photos, videos, and carousels (gallery-dl fallback)
-• Built-in Management: Live progress updates, concurrent download limits, and automatic temporary file cleanup
+<a name="english"></a>
+## 🇬🇧 English
 
-Requirements
+### Supported Platforms
+| Platform | Supported Media |
+| :--- | :--- |
+| **YouTube** | Videos & audio (with quality selection), playlists |
+| **SoundCloud** | Tracks & playlists |
+| **Spotify** | Tracks, albums, playlists, & artists *(via yt-dlp / SpotDL)* |
+| **TikTok & Twitter/X** | Videos & audio |
+| **Instagram** | Photos, videos, & carousels *(gallery-dl fallback)* |
 
-• Python 3.11+ (tested on 3.13)
-• FFmpeg installed and added to your system PATH
-• yt-dlp, gallery-dl, and dependencies from requirements.txt
-• A Telegram bot token saved in .env
+*Also includes live progress updates, concurrent download limits, and automatic temp-file cleanup.*
 
-Setup
+---
 
+### Quick Start
 
-1. Clone & Install
+**Prerequisites**
+* **Python 3.11+** (tested on 3.13)
+* **FFmpeg** installed and added to your system `PATH`
+* A **Telegram Bot Token** from [@BotFather](https://t.me/BotFather)
 
-bash
+**1. Clone & install dependencies**
+```bash
 git clone https://github.com/Petyna/PuzikTubeBot.git
 cd PuzikTubeBot
+
 python -m venv venv
 
+# Activate virtual environment:
 # Windows:
 venv\Scripts\activate
 # macOS / Linux:
 source venv/bin/activate
 
 pip install -r requirements.txt
-Use code with caution.
+```
 
-2. Environment Configuration
+**2. Configure environment**
+Copy `.env.example` to `.env` and add your bot token:
+```env
+BOT_TOKEN=your_telegram_bot_token_here
+```
 
-1. Copy .env.example to .env
-2. Add your BOT_TOKEN inside .env
-
-3. Optional (Private Content)
-
-• Place cookies.txt or instagram_cookies.txt in the root folder to download age-restricted or private posts.
-
-Running
-
-bash
+**3. Run the bot**
+```bash
 python main.py
-Use code with caution.
-On startup, the bot automatically updates yt-dlp, initializes cookie and cache managers, and begins polling. Press Ctrl+C to stop. Temporary files are cleaned automatically.
+```
+> **Note:** On startup, the bot automatically updates `yt-dlp`, initializes cookie/cache managers, and starts polling. Press `Ctrl+C` to stop.
 
-Usage
+*(Optional)* For private or age-restricted content, place `cookies.txt` or `instagram_cookies.txt` in the project root folder.
 
+---
+
+### Usage
 1. Send any supported link to the bot.
-2. Select your preferred format and quality using the inline keyboard.
-3. Wait for the download to complete (playlists may take longer; progress updates are shown).
+2. Pick your preferred format and quality from the inline buttons.
+3. Wait for the download to finish (progress is shown live).
 
-Troubleshooting
+<details>
+<summary><strong>🔧 Troubleshooting</strong></summary>
+<br>
 
-• Missing BOT_TOKEN: Make sure .env exists and contains a valid token.
-• FFmpeg errors: Verify FFmpeg is installed and accessible via your system PATH.
-• Spotify errors: Ensure SpotDL is configured properly or test yt-dlp manually in your terminal.
-• Cookie / login errors: Re-export fresh cookies from your browser.
+* **Missing `BOT_TOKEN`:** Ensure `.env` exists in the root directory and contains a valid token.
+* **FFmpeg errors:** Confirm `ffmpeg -version` works in your terminal (added to system `PATH`).
+* **Spotify errors:** Verify SpotDL is properly configured or test `yt-dlp` manually.
+* **Cookie / login errors:** Re-export fresh cookies from your browser.
 
-Ukrainian Version
+</details>
 
+---
 
-Можливості
+<a name="українська"></a>
+## 🇺🇦 Українська
 
-• YouTube: Відео та аудіо з вибором якості, підтримка плейлистів
-• SoundCloud: Треки та плейлисти
-• Spotify: Треки, альбоми, артисти та плейлисти (через yt-dlp / SpotDL)
-• TikTok та Twitter/X: Завантаження відео та аудіо
-• Instagram: Фото, відео та каруселі (fallback через gallery-dl)
-• Зручність: Відображення прогресу, ліміти на паралельні завантаження та автоочищення тимчасових файлів
+### Підтримувані платформи
+| Платформа | Доступний контент |
+| :--- | :--- |
+| **YouTube** | Відео та аудіо (з вибором якості), плейлисти |
+| **SoundCloud** | Треки та плейлисти |
+| **Spotify** | Треки, альбоми, плейлисти та артисти *(через yt-dlp / SpotDL)* |
+| **TikTok та Twitter/X** | Відео та аудіо |
+| **Instagram** | Фото, відео та каруселі *(fallback через gallery-dl)* |
 
-Необхідне
+*Також підтримуються відображення прогресу, ліміти на паралельні завантаження та автоочищення тимчасових файлів.*
 
-• Python 3.11+ (перевірено на 3.13)
-• FFmpeg у системному PATH
-• yt-dlp, gallery-dl та залежності з requirements.txt
-• Токен Telegram-бота у файлі .env
+---
 
-Встановлення
+### Швидкий старт
 
+**Необхідне**
+* **Python 3.11+** (перевірено на 3.13)
+* **FFmpeg** (встановлений та доданий у системний `PATH`)
+* **Токен Telegram-бота** від [@BotFather](https://t.me/BotFather)
 
-1. Клонування та інсталяція
-
-bash
+**1. Клонування та інсталяція**
+```bash
 git clone https://github.com/Petyna/PuzikTubeBot.git
 cd PuzikTubeBot
+
 python -m venv venv
 
+# Активація віртуального оточення:
 # Windows:
 venv\Scripts\activate
 # macOS / Linux:
 source venv/bin/activate
 
 pip install -r requirements.txt
-Use code with caution.
+```
 
-2. Налаштування оточення
+**2. Налаштування оточення**
+Скопіюй `.env.example` у `.env` та вкажи свій токен:
+```env
+BOT_TOKEN=твій_токен_бота_тут
+```
 
-1. Скопіюй .env.example → .env
-2. Вкажи свій BOT_TOKEN у файлі .env
-
-3. Опційно (приватний контент)
-
-• Додай cookies.txt або instagram_cookies.txt у кореневу папку для завантаження приватних постів.
-
-Запуск
-
-bash
+**3. Запуск**
+```bash
 python main.py
-Use code with caution.
-Під час запуску бот оновлює yt-dlp, запускає менеджери кукі та кешу й починає polling. Зупинка — Ctrl+C. Тимчасові файли очищаються автоматично.
+```
+> **Примітка:** Під час запуску бот автоматично оновлює `yt-dlp`, ініціалізує менеджери кукі та кешу і починає polling. Для зупинки натисни `Ctrl+C`.
 
-Використання
+*(Опційно)* Для приватного або вікового контенту додай `cookies.txt` або `instagram_cookies.txt` у кореневу папку проєкту.
 
+---
+
+### Використання
 1. Надішли боту посилання з підтримуваної платформи.
-2. Обери формат та якість через меню кнопок.
-3. Дочекайся завершення завантаження (плейлисти можуть вантажитися довше, прогрес відображається).
+2. Обери формат та якість за допомогою кнопок.
+3. Дочекайся завершення завантаження (прогрес відображається наживо).
 
-Проблеми та рішення
+<details>
+<summary><strong>🔧 Вирішення проблем</strong></summary>
+<br>
 
-• Немає BOT_TOKEN: Перевір, чи створено файл .env і чи правильно вказано токен.
-• FFmpeg не працює: Переконайся, що FFmpeg встановлено та додано у системний PATH.
-• Проблеми зі Spotify: Перевір налаштування SpotDL або роботу yt-dlp вручну.
-• Помилки кукі: Експортуй свіжі кукі з браузера.
+* **Немає `BOT_TOKEN`:** Перевір, чи створено файл `.env` у кореневій папці та чи правильно вказано токен.
+* **Помилки FFmpeg:** Переконайся, що команда `ffmpeg -version` працює у терміналі (додано у `PATH`).
+* **Проблеми зі Spotify:** Перевір налаштування SpotDL або роботу `yt-dlp` вручну.
+* **Помилки кукі:** Експортуй свіжі кукі з браузера.
+
+</details>
