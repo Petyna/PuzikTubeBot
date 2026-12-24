@@ -7,6 +7,9 @@ from pathlib import Path
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
+from handlers.inline import register_inline_handlers
+
+
 
 from config import (
     AUTO_UPDATE_YTDLP,
@@ -24,6 +27,7 @@ from cache_manager import get_cache_manager
 from cookie_manager import get_cookie_manager
 from task_manager import get_task_manager
 from handlers import register_handlers
+from handlers.group import register_group_handlers
 from ytdlp_helper import shutdown_executor
 
 
@@ -126,7 +130,9 @@ async def run_bot() -> None:
         await cache_mgr.start_cleanup(CACHE_CLEANUP_INTERVAL)
         logger.info("Cache manager initialized")
 
+    register_group_handlers(dp)
     register_handlers(dp)
+    register_inline_handlers(dp)
 
     logger.info("Bot starting...")
     try:

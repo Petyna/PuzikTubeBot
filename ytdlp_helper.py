@@ -65,6 +65,7 @@ def build_ytdlp_opts(
         "http_headers": {
             "Accept-Language": "en-US,en;q=0.9",
         },
+        "js_runtimes": {"node": {}},
     }
 
     # Proxy

@@ -1,6 +1,7 @@
 import logging
 import os
 from pathlib import Path
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -34,6 +35,17 @@ YTDLP_PROXY = os.getenv("YTDLP_PROXY")
 CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").lower() in ("true", "1", "yes")
 CACHE_TTL = int(os.getenv("CACHE_TTL", "3600"))
 CACHE_CLEANUP_INTERVAL = int(os.getenv("CACHE_CLEANUP_INTERVAL", "600"))
+
+# Chat ID used to upload temp files for inline results (optional).
+# When set, downloads go to this hidden cache channel and the temp upload
+# message is kept; otherwise it is deleted after upload as a fallback.
+CACHE_CHAT_ID_RAW = os.getenv("CACHE_CHAT_ID", "").strip()
+CACHE_CHAT_ID: Optional[int] = None
+if CACHE_CHAT_ID_RAW:
+    try:
+        CACHE_CHAT_ID = int(CACHE_CHAT_ID_RAW)
+    except ValueError:
+        logger.warning("Invalid CACHE_CHAT_ID: %r", CACHE_CHAT_ID_RAW)
 
 # Performance settings
 MAX_CONCURRENT_DOWNLOADS_PER_USER = int(os.getenv("MAX_CONCURRENT_DOWNLOADS_PER_USER", "3"))
