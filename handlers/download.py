@@ -1102,6 +1102,7 @@ def register_download_handlers(dp: Dispatcher) -> None:
     dp.message.register(
         handle_incoming_url,
         StateFilter(None),
+        F.chat.type == "private",
         F.text,
     )
     dp.message.register(

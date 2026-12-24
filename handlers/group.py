@@ -49,6 +49,11 @@ async def _get_bot_username(bot: Bot) -> str:
 
 
 async def handle_group_trigger(message: Message, bot: Bot, state: FSMContext) -> None:
+    if message.via_bot is not None:
+        return
+    if message.from_user and message.from_user.is_bot:
+        return
+
     url = _extract_url(message)
 
     if not url and message.reply_to_message:
@@ -67,6 +72,11 @@ async def handle_group_trigger(message: Message, bot: Bot, state: FSMContext) ->
 
 async def _mention_filter(message: Message) -> bool:
     if message.chat.type not in ("group", "supergroup"):
+        return False
+
+    if message.via_bot is not None:
+        return False
+    if message.from_user and message.from_user.is_bot:
         return False
 
     username = await _get_bot_username(message.bot)
