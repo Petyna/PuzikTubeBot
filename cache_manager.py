@@ -40,6 +40,10 @@ class FileIdEntry:
     quality: Optional[int]
     timestamp: float
     expiry: float
+    title: Optional[str] = None
+    performer: Optional[str] = None
+    duration: Optional[int] = None
+    cover_url: Optional[str] = None
 
 
 class CacheManager:
@@ -415,10 +419,9 @@ class CacheManager:
                 logger.debug("File ID cache entry expired for key %s", key)
                 del self._file_id_cache[key]
                 expired = True
-                return None
-
-            logger.debug("File ID cache hit for URL: %s (type=%s, quality=%s)", normalized_url, media_type, quality)
-            file_id = entry.file_id
+            else:
+                logger.debug("File ID cache hit for URL: %s (type=%s, quality=%s)", normalized_url, media_type, quality)
+                file_id = entry.file_id
         
         # Save to disk after releasing lock if expired
         if expired:
@@ -426,7 +429,18 @@ class CacheManager:
         
         return file_id
 
-    async def set_file_id(self, normalized_url: str, file_id: str, media_type: str, quality: Optional[int] = None, ttl: Optional[int] = None) -> None:
+    async def set_file_id(
+        self,
+        normalized_url: str,
+        file_id: str,
+        media_type: str,
+        quality: Optional[int] = None,
+        ttl: Optional[int] = None,
+        title: Optional[str] = None,
+        performer: Optional[str] = None,
+        duration: Optional[int] = None,
+        cover_url: Optional[str] = None,
+    ) -> None:
         """
         Store Telegram file_id in cache.
         
@@ -436,6 +450,10 @@ class CacheManager:
             media_type: Type of media
             quality: Video quality (if applicable)
             ttl: Custom TTL for this entry (overrides default)
+            title: Video title (optional)
+            performer: Performer name (optional)
+            duration: Video duration in seconds (optional)
+            cover_url: Cover image URL (optional)
         """
         async with self._lock:
             key = self._generate_file_id_key(normalized_url, media_type, quality)
@@ -448,6 +466,10 @@ class CacheManager:
                 quality=quality,
                 timestamp=time.time(),
                 expiry=expiry_time,
+                title=title,
+                performer=performer,
+                duration=duration,
+                cover_url=cover_url,
             )
             
             self._file_id_cache[key] = entry
@@ -458,6 +480,40 @@ class CacheManager:
             
             # Save to disk (offloaded to thread pool)
             await self._save_file_id_cache()
+
+    async def search_file_ids(self, query: str, limit: int = 20) -> list[tuple[str, FileIdEntry]]:
+        """
+        Search cached file_id entries by title/performer.
+        
+        Args:
+            query: Search query (blank returns newest entries)
+            limit: Maximum number of entries to return
+        
+        Returns:
+            List of (cache_key, entry) tuples, newest first
+        """
+        async with self._lock:
+            entries = [
+                (key, entry)
+                for key, entry in self._file_id_cache.items()
+                if entry.expiry > time.time() and entry.title
+            ]
+        
+        entries.sort(key=lambda item: item[1].timestamp, reverse=True)
+        
+        if not query.strip():
+            return entries[:limit]
+        
+        words = query.lower().split()
+        results = []
+        for key, entry in entries:
+            haystack = f"{entry.performer or ''} {entry.title or ''}".lower()
+            if all(word in haystack for word in words):
+                results.append((key, entry))
+                if len(results) >= limit:
+                    break
+        
+        return results
 
 
 # Global cache manager instance
